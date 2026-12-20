@@ -193,12 +193,13 @@ extension CombineUpstreams {
     }
 
     /// Searches every upstream with `search` in parallel and merges the hits
-    /// into the combine's namespace (`folder/path`), plus top-level folders
-    /// whose own name matches. A member that fails is reported to
-    /// `onMemberFailure` and skipped; if every member fails, the first error
-    /// is thrown. Cancellation always ends in `CancellationError`, with no
-    /// failure callbacks for it and no partial results. Sorted by name
-    /// (`localizedStandardCompare`) so a cap doesn't favour one member.
+    /// into the combine's namespace (`folder/path`), plus every folder of the
+    /// combine's namespace, top-level or nested, whose own name matches. A
+    /// member that fails is reported to `onMemberFailure` and skipped; if every
+    /// member fails, the first error is thrown. Cancellation always ends in
+    /// `CancellationError`, with no failure callbacks for it and no partial
+    /// results. Sorted by name (`localizedStandardCompare`) so a cap doesn't
+    /// favour one member.
     public static func search(
         upstreams: [CombineUpstream],
         query: String,
@@ -253,17 +254,27 @@ extension CombineUpstreams {
             throw firstFailure
         }
 
-        for upstream in upstreams where RemoteSearch.matches(name: upstream.folder, query: query) {
-            merged.append(FileItem(
-                path: upstream.folder,
-                name: upstream.folder,
-                size: 0,
-                mimeType: "inode/directory",
-                modTime: nil,
-                isDir: true,
-                fileID: nil,
-                qualifiedRemotePath: "\(remoteName):\(upstream.folder)"
-            ))
+        var seenFolders: Set<String> = []
+        for upstream in upstreams {
+            var prefix = ""
+            for component in upstream.folder.split(separator: "/") {
+                let name = String(component)
+                prefix = prefix.isEmpty ? name : "\(prefix)/\(name)"
+                guard seenFolders.insert(prefix).inserted,
+                      RemoteSearch.matches(name: name, query: query) else {
+                    continue
+                }
+                merged.append(FileItem(
+                    path: prefix,
+                    name: name,
+                    size: 0,
+                    mimeType: "inode/directory",
+                    modTime: nil,
+                    isDir: true,
+                    fileID: nil,
+                    qualifiedRemotePath: "\(remoteName):\(prefix)"
+                ))
+            }
         }
 
         merged.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }

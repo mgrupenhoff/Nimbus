@@ -431,6 +431,34 @@ struct CombineUpstreamsTests {
         #expect(results[0].qualifiedRemotePath == "clouds:Tax Docs")
     }
 
+    @Test func searchReportsEachCompoundFolderOnceByItsLastComponent() async throws {
+        let upstreams = [
+            CombineUpstream(folder: "Work/docs", target: "d:"),
+            CombineUpstream(folder: "Work/pics", target: "p:"),
+            CombineUpstream(folder: "gdrive", target: "g:"),
+        ]
+        func folders(_ query: String) async throws -> [FileItem] {
+            try await CombineUpstreams.search(
+                upstreams: upstreams, query: query, remoteName: "clouds",
+                search: { _, _ in [] }, onMemberFailure: { _, _ in Issue.record("unexpected failure") }
+            )
+        }
+        let work = try await folders("work")
+        #expect(work.map(\.path) == ["Work"])
+        #expect(work.map(\.name) == ["Work"])
+        #expect(work.first?.isDir == true)
+
+        let docs = try await folders("docs")
+        #expect(docs.map(\.path) == ["Work/docs"])
+        #expect(docs.map(\.name) == ["docs"])
+        #expect(docs.map(\.qualifiedRemotePath) == ["clouds:Work/docs"])
+
+        #expect(try await folders("/").isEmpty)
+        #expect(try await folders("k/d").isEmpty)
+        // "o" matches "Work" and "docs"; sorted by name like every other hit.
+        #expect(try await folders("o").map(\.path) == ["Work/docs", "Work"])
+    }
+
     @Test func searchCancellationThrowsCancellationErrorWithoutCallingFailureCallback() async throws {
         let upstreams = [
             CombineUpstream(folder: "fast", target: "fast:"),

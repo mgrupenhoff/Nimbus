@@ -7,14 +7,14 @@ import RcloneKit
 /// where `DriveFinderFS` lands (the alias leaf rule).
 @Suite("MemberRouter leaves")
 struct MemberLeafTests {
-    private static let exports = "export_formats='docx,xlsx,pptx,svg,webloc',formats='',import_formats=''"
-    private static let links = "export_formats='webloc',formats='',import_formats=''"
+    static let exports = "export_formats='docx,xlsx,pptx,svg,webloc',formats='',import_formats=''"
+    static let links = "export_formats='webloc',formats='',import_formats=''"
 
-    private static func typed(_ type: String, alias: String? = nil) -> CloudCapabilities.Entry {
+    static func typed(_ type: String, alias: String? = nil) -> CloudCapabilities.Entry {
         .init(shareLinks: false, backendType: type, aliasTarget: alias, schemaVersion: 1)
     }
 
-    private static func combine(_ targets: [String: String]) -> CloudCapabilities.Entry {
+    static func combine(_ targets: [String: String]) -> CloudCapabilities.Entry {
         .init(shareLinks: false, fixedTopLevel: true, memberTargets: targets, backendType: "combine", schemaVersion: 1)
     }
 
@@ -399,6 +399,166 @@ struct MemberLeafTests {
         #expect(comb.routing("e/x").leaf == .unresolved)
         #expect(comb.routing("r/x").leaf == .unresolved)
         #expect(comb.resolveLeafTarget("emptyAlias:sub", location: "comb").leaf == .unresolved)
+    }
+}
+
+@Suite("MemberRouter search upstreams")
+struct SearchUpstreamTests {
+    typealias E = MemberLeafTests
+
+    private static func assertListingParity(
+        _ router: MemberRouter,
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+        let upstreams = router.searchUpstreams
+        for upstream in upstreams {
+            let listed = router.listing(upstream.folder)
+            if case .location(let loc) = listed.target {
+                #expect(loc.qualified == upstream.fs, sourceLocation: sourceLocation)
+                #expect(listed.leaf == upstream.leaf, sourceLocation: sourceLocation)
+            } else {
+                Issue.record(
+                    "expected .location for \(upstream.folder), got \(listed.target)",
+                    sourceLocation: sourceLocation
+                )
+            }
+        }
+    }
+
+    @Test func unroutedDomainReturnsNoSearchUpstreams() {
+        #expect(MemberRouter(remoteName: "gdrive", entries: E.entries).searchUpstreams.isEmpty)
+        #expect(MemberRouter(remoteName: "unrouted", entries: E.entries).searchUpstreams.isEmpty)
+    }
+
+    @Test func oneLocationExpandsACombineMemberIntoItsLeaves() {
+        let router = MemberRouter(
+            remoteName: OneLocation.domain, entries: E.entries, appliesOverrides: true,
+            documentModes: GoogleDocumentModes(recorded: ["comb": .links, "myalias": .copies])
+        )
+        let expanded = router.searchUpstreams
+        #expect(expanded.map(\.folder) == [
+            "comb/a", "comb/c", "comb/g", "comb/gone", "comb/l", "comb/os3",
+            "comb/otf", "comb/s", "comb/sw", "comb/w", "myalias",
+        ])
+        let byFolder = Dictionary(uniqueKeysWithValues: expanded.map { ($0.folder, $0) })
+        #expect(byFolder["comb/w"]?.fs == "gdrive,\(E.links):Work")
+        #expect(byFolder["comb/a"]?.fs == "gdrive,\(E.links):Base")
+        #expect(byFolder["myalias"]?.fs == "gdrive,\(E.exports):Base")
+        #expect(byFolder["comb/s"]?.fs == "s3:b")
+        #expect(byFolder["comb/s"]?.leaf.hashTypes == [])
+        #expect(byFolder["comb/w"]?.leaf.hashTypes == MemberLeaf.md5)
+    }
+
+    @Test func expandsWithoutOverridesToo() {
+        let router = MemberRouter(remoteName: OneLocation.domain, entries: E.entries)
+        let byFolder = Dictionary(uniqueKeysWithValues: router.searchUpstreams.map { ($0.folder, $0) })
+        #expect(byFolder["comb/w"]?.fs == "gdrive:Work")
+        #expect(byFolder["comb"] == nil)
+    }
+
+    @Test func nestedCombineWithParametersFollowsTheDomainsMode() {
+        let router = MemberRouter(
+            remoteName: "outer", entries: E.entries, appliesOverrides: true,
+            documentModes: GoogleDocumentModes(recorded: ["outer": .links])
+        )
+        let byFolder = Dictionary(uniqueKeysWithValues: router.searchUpstreams.map { ($0.folder, $0) })
+        #expect(byFolder["in/w"]?.fs == "gdrive,\(E.links):Work")
+        #expect(byFolder["in"] == nil)
+    }
+
+    @Test func keepsRawWhatRcloneResolves() {
+        var entries = E.entries
+        entries["n1"] = E.combine(["m": "n2:"])
+        entries["n2"] = E.combine(["m": "gdrive:Deep"])
+        entries["toDeep"] = E.typed("alias", alias: "n1:")
+        entries["toComb"] = E.typed("alias", alias: "comb:")
+        entries["host"] = E.combine([
+            "u": "unrouted:", "t": "toComb:", "d": "toDeep:", "r": "comb:w/Reports",
+        ])
+        let router = MemberRouter(remoteName: "host", entries: entries)
+        let upstreams = router.searchUpstreams
+        #expect(upstreams.map { [$0.folder, $0.fs] } == [
+            ["d", "toDeep:"], ["r", "gdrive:Work/Reports"], ["t", "toComb:"], ["u", "unrouted:"],
+        ])
+        let byFolder = Dictionary(uniqueKeysWithValues: upstreams.map { ($0.folder, $0) })
+        #expect(byFolder["u"]?.leaf.hashTypes == [])
+        #expect(byFolder["t"]?.leaf.hashTypes == [])
+        #expect(byFolder["d"]?.leaf.hashTypes == MemberLeaf.md5)
+        #expect(byFolder["r"]?.leaf.hashTypes == MemberLeaf.md5)
+    }
+
+    @Test func cyclesAndChainsStopExpanding() {
+        let entries: [String: CloudCapabilities.Entry] = [
+            "gdrive": E.typed("drive"),
+            "selfComb": E.combine(["a": "selfComb:", "b": "selfComb:"]),
+            "selfWithDrive": E.combine(["a": "selfWithDrive:", "g": "gdrive:"]),
+            "wideSelf": E.combine(Dictionary(uniqueKeysWithValues: (0..<12).map { ("m\($0)", "wideSelf:") })),
+            "diamond": E.combine(["left": "midA:", "right": "midB:"]),
+            "midA": E.combine(["s": "shared:"]),
+            "midB": E.combine(["s": "shared:"]),
+            "shared": E.combine(["d": "gdrive:"]),
+        ]
+        let self1 = MemberRouter(remoteName: "selfComb", entries: entries)
+        #expect(self1.searchUpstreams.map { [$0.folder, $0.fs] } == [["a", "selfComb:"], ["b", "selfComb:"]])
+        Self.assertListingParity(self1)
+        let mixed = MemberRouter(remoteName: "selfWithDrive", entries: entries)
+        #expect(mixed.searchUpstreams.map { [$0.folder, $0.fs] } == [["a", "selfWithDrive:"], ["g", "gdrive:"]])
+        Self.assertListingParity(mixed)
+        let wide = MemberRouter(remoteName: "wideSelf", entries: entries)
+        #expect(wide.searchUpstreams.count == 12)
+        Self.assertListingParity(wide)
+        let diamond = MemberRouter(remoteName: "diamond", entries: entries)
+        #expect(diamond.searchUpstreams.map { [$0.folder, $0.fs] } == [["left/s/d", "gdrive:"], ["right/s/d", "gdrive:"]])
+        Self.assertListingParity(diamond)
+
+        // c0 → c1 → … → c11 → gdrive: stops at the exact depth listing stops.
+        var chain: [String: CloudCapabilities.Entry] = ["gdrive": E.typed("drive")]
+        for i in 0..<12 {
+            chain["c\(i)"] = E.combine(["m": i == 11 ? "gdrive:" : "c\(i + 1):"])
+        }
+        let deep = MemberRouter(
+            remoteName: "c0", entries: chain, appliesOverrides: true,
+            documentModes: GoogleDocumentModes(recorded: ["c0": .links])
+        )
+        let stopped = deep.searchUpstreams
+        let stopFolder = Array(repeating: "m", count: MemberRouter.maxHops).joined(separator: "/")
+        let parentFolder = Array(repeating: "m", count: MemberRouter.maxHops - 1).joined(separator: "/")
+        #expect(stopped == [SearchUpstream(folder: stopFolder, fs: "c\(MemberRouter.maxHops):", leaf: .unresolved)])
+        #expect(deep.listing(parentFolder).target == .virtualFolders(prefix: parentFolder, folders: ["m"]))
+        Self.assertListingParity(deep)
+
+        // Subpath cycle: root = {x: "b:y"}, b = {y: "c:", g: "gdrive:"}, c = {z: "b:"}.
+        let subpathEntries: [String: CloudCapabilities.Entry] = [
+            "gdrive": E.typed("drive"),
+            "root": E.combine(["x": "b:y"]),
+            "b": E.combine(["y": "c:", "g": "gdrive:"]),
+            "c": E.combine(["z": "b:"]),
+        ]
+        let subpathCycle = MemberRouter(
+            remoteName: "root", entries: subpathEntries, appliesOverrides: true,
+            documentModes: GoogleDocumentModes(recorded: ["root": .links])
+        )
+        let subpathUpstreams = subpathCycle.searchUpstreams
+        #expect(subpathUpstreams == [SearchUpstream(folder: "x/z", fs: "b:", leaf: .unresolved)])
+        Self.assertListingParity(subpathCycle)
+
+        // Chain ending in an alias: c0 → … → c7 → myalias: stops raw at myalias:, matching listing.
+        var aliasChainEntries: [String: CloudCapabilities.Entry] = [
+            "gdrive": E.typed("drive"),
+            "myalias": E.typed("alias", alias: "gdrive:Base"),
+        ]
+        for i in 0..<MemberRouter.maxHops {
+            aliasChainEntries["c\(i)"] = E.combine([
+                "m": i == MemberRouter.maxHops - 1 ? "myalias:" : "c\(i + 1):",
+            ])
+        }
+        let aliasChain = MemberRouter(
+            remoteName: "c0", entries: aliasChainEntries, appliesOverrides: true,
+            documentModes: GoogleDocumentModes(recorded: ["c0": .links])
+        )
+        let aliasStopped = aliasChain.searchUpstreams
+        #expect(aliasStopped == [SearchUpstream(folder: stopFolder, fs: "myalias:", leaf: .unresolved)])
+        Self.assertListingParity(aliasChain)
     }
 }
 

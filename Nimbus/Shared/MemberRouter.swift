@@ -89,6 +89,16 @@ struct MemberLeaf: Equatable, Sendable {
     static let combine = MemberLeaf(backendType: "combine", identity: nil)
 }
 
+/// One fs a fan-out search asks rclone about.
+struct SearchUpstream: Equatable, Sendable {
+    /// Domain folder of `fs`'s root; compound below a nested combine (`"Work/docs"`).
+    let folder: String
+    /// What rclone searches: the leaf's fs as Finder lists it, or a raw target rclone resolves itself.
+    let fs: String
+    /// The backend `fs` lands on (its `hashTypes` are what to ask for).
+    let leaf: MemberLeaf
+}
+
 /// Pure router mapping domain-relative paths of a combine remote to each member's own target.
 ///
 /// One walk (`resolveTarget`) follows a path through routed combines
@@ -227,8 +237,10 @@ struct MemberRouter: Sendable {
         return (target, resolution.leaf)
     }
 
-    /// The fs to give rclone for a raw target outside the domain's own paths
-    /// (a search upstream, the member a share link hops to), and its leaf.
+    /// The fs to give rclone for a raw target outside a routed domain's own paths
+    /// (an unrouted domain's whole-domain search and the upstreams rclone reports
+    /// for it, and share-link hops), and its leaf; combine fan-out of routed
+    /// domains goes through `searchUpstreams`.
     /// `location` names the Finder location the raw target is reached from so
     /// Drive leaves use that location's `GoogleDocumentMode`.
     /// The same walk as the domain's paths, so a combine subpath into one
@@ -479,5 +491,40 @@ struct MemberRouter: Sendable {
             return (path, "")
         }
         return (String(path[..<slash]), String(path[path.index(after: slash)...]))
+    }
+}
+
+extension MemberRouter {
+    /// The fs strings a fan-out search of this routed domain asks rclone about: every
+    /// member folder, through nested routed combines, resolved as `listing(_:)` resolves it.
+    /// Empty when not routed.
+    var searchUpstreams: [SearchUpstream] {
+        guard isRouted else { return [] }
+        return collectSearchUpstreams(at: "")
+    }
+
+    /// The fs strings a fan-out search of an unrouted domain asks rclone about,
+    /// from the upstreams rclone reported for it: resolved one level via
+    /// `resolveLeafTarget`, without expanding nested combines.
+    func searchUpstreams(reportedBy upstreams: [CombineUpstream]) -> [SearchUpstream] {
+        upstreams.map { upstream in
+            let resolved = resolveLeafTarget(upstream.target, location: location(ofDomainPath: upstream.folder))
+            return SearchUpstream(folder: upstream.folder, fs: resolved.fs, leaf: resolved.leaf)
+        }
+    }
+
+    private func collectSearchUpstreams(at path: String) -> [SearchUpstream] {
+        let (target, leaf) = listing(path)
+        switch target {
+        case .virtualFolders(let prefix, let folders):
+            return folders.flatMap { child in
+                let childPath = prefix.isEmpty ? child : "\(prefix)/\(child)"
+                return collectSearchUpstreams(at: childPath)
+            }
+        case .location(let location):
+            return [SearchUpstream(folder: path, fs: location.qualified, leaf: leaf)]
+        case .unknownFolder:
+            return []
+        }
     }
 }

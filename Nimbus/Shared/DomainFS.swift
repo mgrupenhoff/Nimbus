@@ -280,20 +280,20 @@ struct DomainFS: Sendable {
         onMemberFailure: @escaping @Sendable (String, any Error) -> Void
     ) async throws -> [SearchHit] {
         try requireMembers()
-        let upstreams: [CombineUpstream]
+        let upstreams: [SearchUpstream]
         if isRouted {
-            upstreams = router.memberUpstreams
+            upstreams = router.searchUpstreams
         } else {
-            let resolved: [CombineUpstream]?
+            let reported: [CombineUpstream]?
             do {
-                resolved = try await client.combineUpstreams(fs: "\(remoteName):")
+                reported = try await client.combineUpstreams(fs: "\(remoteName):")
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                resolved = nil
+                reported = nil
             }
             try Task.checkCancellation()
-            upstreams = resolved ?? []
+            upstreams = router.searchUpstreams(reportedBy: reported ?? [])
         }
 
         guard !upstreams.isEmpty else {
@@ -305,18 +305,13 @@ struct DomainFS: Sendable {
             return files.map { SearchHit(file: $0, md5Requested: md5Requested) }
         }
 
-        // Each upstream's own fs and hashes; a nested combine's root is left to rclone.
-        var hashTypesByFs: [String: [String]] = [:]
-        var md5ByFolder: [String: Bool] = [:]
-        let resolvedUpstreams = upstreams.map { upstream in
-            let resolved = router.resolveLeafTarget(
-                upstream.target,
-                location: router.location(ofDomainPath: upstream.folder)
-            )
-            hashTypesByFs[resolved.fs] = resolved.leaf.hashTypes
-            md5ByFolder[upstream.folder] = resolved.leaf.requestsMD5
-            return CombineUpstream(folder: upstream.folder, target: resolved.fs)
-        }
+        // Two upstreams can share one fs yet need different hashes (one walk stopped
+        // at `maxHops`, another not); that fs is then asked for none.
+        let hashTypesByFs = Dictionary(
+            upstreams.map { ($0.fs, $0.leaf.hashTypes) },
+            uniquingKeysWith: { $0 == $1 ? $0 : [] }
+        )
+        let resolvedUpstreams = upstreams.map { CombineUpstream(folder: $0.folder, target: $0.fs) }
         let client = self.client
         let files = try await CombineUpstreams.search(
             upstreams: resolvedUpstreams,
@@ -325,9 +320,14 @@ struct DomainFS: Sendable {
             search: { [hashTypesByFs] fs, q in try await client.search(fs: fs, query: q, hashTypes: hashTypesByFs[fs] ?? []) },
             onMemberFailure: { upstream, error in onMemberFailure(upstream.folder, error) }
         )
+        let matchers = upstreams
+            .sorted { $0.folder.count > $1.folder.count }
+            .map { upstream in
+                (prefix: "\(upstream.folder)/", md5Requested: hashTypesByFs[upstream.fs]?.contains("md5") ?? false)
+            }
         return files.map { file in
-            let topFolder = file.path.split(separator: "/", maxSplits: 1).first.map(String.init) ?? ""
-            return SearchHit(file: file, md5Requested: md5ByFolder[topFolder] ?? false)
+            let md5Requested = matchers.first { file.path.hasPrefix($0.prefix) }?.md5Requested ?? false
+            return SearchHit(file: file, md5Requested: md5Requested)
         }
     }
 

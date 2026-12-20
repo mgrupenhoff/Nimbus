@@ -177,14 +177,6 @@ struct MemberRouter: Sendable {
         return targets.keys.sorted()
     }
 
-    /// Member upstreams sorted by folder name, for fan-out search.
-    var memberUpstreams: [CombineUpstream] {
-        guard isRouted, let targets = entries[remoteName]?.memberTargets else { return [] }
-        return targets.keys.sorted().compactMap { folder in
-            targets[folder].map { CombineUpstream(folder: folder, target: $0) }
-        }
-    }
-
     /// Where an item at `path` (a file, a lookup, a move, a delete) goes, and
     /// the leaf it lands on. `forcesTrash` for a delete that should land in
     /// the service's trash.

@@ -612,14 +612,17 @@ struct DomainFSServiceDocTests {
     }
 
     @Test func searchHitsCarryFalseMD5ForMixedNestedCombineSoPlainWeblocStaysWritable() async throws {
+        // Routed nested combines expand to their leaves; reach the mixed combine
+        // through an alias so rclone searches it as one mixed combine without MD5.
         let entries: [String: CloudCapabilities.Entry] = [
             "gdrive": .init(shareLinks: true, backendType: "drive", schemaVersion: 1),
             "s3": .init(shareLinks: false, backendType: "s3", schemaVersion: 1),
             "mix": .init(shareLinks: false, fixedTopLevel: true, memberTargets: ["g": "gdrive:", "s": "s3:b"], backendType: "combine", schemaVersion: 1),
-            "outer": .init(shareLinks: false, fixedTopLevel: true, memberTargets: ["m": "mix:", "direct": "gdrive:"], backendType: "combine", schemaVersion: 1),
+            "mixAlias": .init(shareLinks: false, backendType: "alias", aliasTarget: "mix:", schemaVersion: 1),
+            "outer": .init(shareLinks: false, fixedTopLevel: true, memberTargets: ["m": "mixAlias:", "direct": "gdrive:"], backendType: "combine", schemaVersion: 1),
         ]
         let stub = StubRclone()
-        stub.searchResults["mix:"] = [
+        stub.searchResults["mixAlias:"] = [
             FileItem(path: "g/Bookmark.webloc", name: "Bookmark.webloc", size: 220,
                      mimeType: "application/x-link-webloc", modTime: nil, isDir: false,
                      fileID: "f1", qualifiedRemotePath: "g/Bookmark.webloc", hashes: nil),

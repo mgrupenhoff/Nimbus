@@ -100,7 +100,7 @@ private enum FakeSearchError: Error, Equatable {
 
 @Suite("DomainFS")
 struct DomainFSTests {
-    private static func makeFile(
+    static func makeFile(
         path: String,
         name: String? = nil,
         size: Int64 = 42,
@@ -853,6 +853,7 @@ struct DomainFSStringTests {
         "n1": combine(["m": "n2:"]),
         "n2": combine(["m": "n3:"]),
         "n3": combine(["m": "gdrive:Deep"]),
+        "toN1": typed("alias", alias: "n1:"),
         "outer": combine(["in": "comb,x=y:"]),
         "mix": combine(["g": "gdrive:", "s": "s3:b"]),
         "outerMix": combine(["x": "mix:"]),
@@ -861,7 +862,8 @@ struct DomainFSStringTests {
         OneLocation.domain: combine(["comb": "comb:", "gdrive": "gdrive:"]),
     ]
 
-    private static let exports = "export_formats='docx,xlsx,pptx,svg,webloc',formats='',import_formats=''"
+    private static let exports = MemberLeafTests.exports
+    private static let links = MemberLeafTests.links
 
     /// The strings a build without overrides produced, with overrides off: (remote, path, fs, remote inside fs).
     @Test(arguments: [
@@ -953,15 +955,139 @@ struct DomainFSStringTests {
         #expect(search.hashTypes["gdrive:Work"] == ["md5"])
         #expect(search.hashTypes["myalias:"] == ["md5"])
         #expect(search.hashTypes["s3:b"] == [])
-        // A nested combine is left to rclone; every member is Drive, so MD5.
-        #expect(search.hashTypes["n1:"] == ["md5"])
+        #expect(search.hashTypes["gdrive:Deep"] == ["md5"])
+        #expect(search.hashTypes["n1:"] == nil)
     }
 
-    @Test func aNestedCombineWithANonDriveMemberGetsNoMD5() async throws {
+    @Test func rawAllDriveCombineThroughAliasRequestsMD5() async throws {
+        // Standalone unrouted alias domain pointing at an all-Drive combine root.
+        let standalone = FakeDomainRclone()
+        standalone.stubSearch(fs: "toN1:", result: .success([DomainFSTests.makeFile(path: "m/m/m/Doc.webloc")]))
+        let standaloneHits = try await DomainFS(client: standalone, remoteName: "toN1", entries: Self.entries)
+            .searchHits("Doc") { _, _ in }
+        #expect(standalone.calls.contains(.search(fs: "toN1:", query: "Doc")))
+        #expect(standalone.hashTypes["toN1:"] == ["md5"])
+        #expect(standaloneHits.map(\.file.path) == ["m/m/m/Doc.webloc"])
+        #expect(standaloneHits.map(\.md5Requested) == [true])
+
+        // Same alias as a member of a routed combine stays raw and still requests MD5.
+        var entries = Self.entries
+        entries["host"] = Self.combine(["d": "toN1:"])
+        let member = FakeDomainRclone()
+        member.stubSearch(fs: "toN1:", result: .success([DomainFSTests.makeFile(path: "m/m/m/Doc.webloc")]))
+        let memberHits = try await DomainFS(client: member, remoteName: "host", entries: entries)
+            .searchHits("Doc") { _, _ in }
+        #expect(member.calls.contains(.search(fs: "toN1:", query: "Doc")))
+        #expect(!member.calls.contains(.search(fs: "gdrive:Deep", query: "Doc")))
+        #expect(member.hashTypes["toN1:"] == ["md5"])
+        #expect(memberHits.map(\.file.path) == ["d/m/m/m/Doc.webloc"])
+        #expect(memberHits.map(\.md5Requested) == [true])
+    }
+
+    @Test(arguments: [GoogleDocumentMode.links, .copies])
+    func oneLocationCombineMemberSearchesEachLeafWithItsMode(mode: GoogleDocumentMode) async throws {
+        let entries: [String: CloudCapabilities.Entry] = [
+            "gdrive": Self.typed("drive"),
+            "s3": Self.typed("s3"),
+            "Work": Self.combine(["docs": "gdrive:Work", "pics": "s3:p"]),
+            OneLocation.domain: Self.combine(["Work": "Work:"]),
+        ]
+        let driveFs = mode == .links
+            ? "gdrive,\(Self.links):Work"
+            : "gdrive,\(Self.exports):Work"
+        let docName = mode == .links ? "Report.webloc" : "Report.docx"
+        let fake = FakeDomainRclone()
+        fake.stubSearch(fs: driveFs, result: .success([DomainFSTests.makeFile(path: docName)]))
+        fake.stubSearch(fs: "s3:p", result: .success([DomainFSTests.makeFile(path: "Report.png")]))
+        let domainFS = DomainFS(client: fake, remoteName: OneLocation.domain, entries: entries,
+                                applyingOverrides: true, documentModes: GoogleDocumentModes(recorded: ["Work": mode]))
+
+        let hits = try await domainFS.searchHits("Report") { _, _ in }
+        #expect(!fake.calls.contains(.search(fs: "Work:", query: "Report")))
+        #expect(fake.hashTypes[driveFs] == ["md5"])
+        #expect(fake.hashTypes["s3:p"] == [])
+        let byPath = Dictionary(uniqueKeysWithValues: hits.map { ($0.file.path, $0) })
+        #expect(byPath["Work/docs/\(docName)"]?.md5Requested == true)
+        #expect(byPath["Work/pics/Report.png"]?.md5Requested == false)
+
+        let folderHits = try await domainFS.searchHits("docs") { _, _ in }.filter(\.file.isDir)
+        #expect(folderHits.map(\.file.path) == ["Work/docs"])
+        #expect(folderHits.map(\.file.name) == ["docs"])
+        #expect(folderHits.allSatisfy { !$0.md5Requested })
+    }
+
+    @Test func aNestedMixedCombineAsksMD5OnlyFromItsDriveLeaf() async throws {
         let fake = FakeDomainRclone()
         _ = try await DomainFS(client: fake, remoteName: "outerMix", entries: Self.entries).searchHits("q") { _, _ in }
-        #expect(fake.calls.contains(.search(fs: "mix:", query: "q")))
+        #expect(!fake.calls.contains(.search(fs: "mix:", query: "q")))
+        #expect(fake.hashTypes["gdrive:"] == ["md5"])
+        #expect(fake.hashTypes["s3:b"] == [])
+    }
+
+    @Test func unroutedDomainLeavesARoutedMemberCombineToRclone() async throws {
+        let fake = FakeDomainRclone()
+        fake.stubCombineUpstreams(fs: "unrouted:", result: .success([CombineUpstream(folder: "x", target: "mix:")]))
+        fake.stubSearch(fs: "mix:", result: .success([DomainFSTests.makeFile(path: "g/Report.docx")]))
+        let hits = try await DomainFS(client: fake, remoteName: "unrouted", entries: Self.entries)
+            .searchHits("Report") { _, _ in }
+        #expect(fake.calls.contains(.search(fs: "mix:", query: "Report")))
+        #expect(!fake.calls.contains(.search(fs: "gdrive:", query: "Report")))
+        #expect(!fake.calls.contains(.search(fs: "s3:b", query: "Report")))
         #expect(fake.hashTypes["mix:"] == [])
+        #expect(hits.map(\.file.path) == ["x/g/Report.docx"])
+        #expect(hits.map(\.md5Requested) == [false])
+    }
+
+    @Test func partialFailureInNestedCombineReportsCompoundFolderAndKeepsSiblingHits() async throws {
+        let entries: [String: CloudCapabilities.Entry] = [
+            "gdrive": Self.typed("drive"),
+            "s3": Self.typed("s3"),
+            "Work": Self.combine(["docs": "gdrive:Work", "pics": "s3:p"]),
+            OneLocation.domain: Self.combine(["Work": "Work:"]),
+        ]
+        let fake = FakeDomainRclone()
+        fake.stubSearch(fs: "gdrive:Work", result: .success([DomainFSTests.makeFile(path: "Notes.docx")]))
+        fake.stubSearch(fs: "s3:p", result: .failure(FakeSearchError.memberDown))
+
+        let failedFolders = OSAllocatedUnfairLock(initialState: [String]())
+        let hits = try await DomainFS(client: fake, remoteName: OneLocation.domain, entries: entries)
+            .searchHits("Notes") { folder, _ in
+                failedFolders.withLock { $0.append(folder) }
+            }
+        #expect(failedFolders.withLock { $0 } == ["Work/pics"])
+        #expect(hits.map(\.file.path) == ["Work/docs/Notes.docx"])
+        #expect(hits.map(\.md5Requested) == [true])
+    }
+
+    @Test(arguments: ["adeeper", "zdeep"])
+    func sharedFsWithDisagreeingHashTypesRequestsNoHashes(deepFolder: String) async throws {
+        var entries: [String: CloudCapabilities.Entry] = [
+            "gdrive": Self.typed("drive"),
+            "allDrive": Self.combine(["g": "gdrive:"]),
+            "allDriveAlias": Self.typed("alias", alias: "allDrive:"),
+            "root": Self.combine(["short": "allDriveAlias:", deepFolder: "c1:"]),
+        ]
+        for i in 1..<MemberRouter.maxHops {
+            entries["c\(i)"] = Self.combine([
+                i == MemberRouter.maxHops - 1 ? "x" : "m":
+                    i == MemberRouter.maxHops - 1 ? "allDriveAlias:" : "c\(i + 1):",
+            ])
+        }
+        let fake = FakeDomainRclone()
+        fake.stubSearch(fs: "allDriveAlias:", result: .success([DomainFSTests.makeFile(path: "g/Bookmark.webloc")]))
+        let domainFS = DomainFS(client: fake, remoteName: "root", entries: entries)
+
+        // Pin the precondition: one upstream resolves to MD5 and the deep one stops unresolved.
+        let upstreams = domainFS.router.searchUpstreams
+        #expect(upstreams.first { $0.folder == "short" }?.leaf.hashTypes == MemberLeaf.md5)
+        #expect(upstreams.first { $0.folder.hasPrefix("\(deepFolder)/") }?.leaf.hashTypes == [])
+
+        let hits = try await domainFS.searchHits("Bookmark") { _, _ in }
+        #expect(fake.hashTypes["allDriveAlias:"] == [])
+        let deepPath = ([deepFolder] + Array(repeating: "m", count: MemberRouter.maxHops - 2) + ["x", "g", "Bookmark.webloc"])
+            .joined(separator: "/")
+        #expect(Set(hits.map(\.file.path)) == ["short/g/Bookmark.webloc", deepPath])
+        #expect(hits.allSatisfy { !$0.md5Requested })
     }
 
     @Test func searchThroughAnAliasIntoACombineAsksForMD5() async throws {

@@ -58,7 +58,7 @@ struct GoogleExporterTests {
             router: MemberRouter(remoteName: cloud, entries: entries))
     }
 
-    private func prepared(_ exporter: GoogleExporter, path: String = "Folder/Report.docx", metadata: String = document) async throws -> GoogleExporter.Prepared {
+    private func prepared(_ exporter: GoogleExporter, path: String = "Folder/Report.docx", metadata: String = document) async throws -> PreparedExport {
         rclone.found = Self.file(path, metadata: metadata)
         let listed = Self.file(path)
         return try await exporter.prepare(file: listed, document: Self.serviceDocument(listed))
@@ -208,7 +208,7 @@ struct GoogleExporterTests {
         let exporter = exporter()
         let prepared = try await prepared(exporter)
         rclone.found = nil
-        let epub = GoogleExport.Format(ext: "epub", label: "EPUB (.epub)")
+        let epub = ExportFormat(ext: "epub", label: "EPUB (.epub)")
         await #expect(throws: GoogleExportError.formatNotOffered(format: "EPUB (.epub)", title: "Report")) {
             try await exporter.export(prepared, as: epub, to: URL(filePath: "/tmp/Report.epub"))
         }

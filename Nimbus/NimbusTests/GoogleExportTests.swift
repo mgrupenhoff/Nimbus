@@ -38,23 +38,23 @@ struct GoogleExportTests {
     }
 
     @Test func fileNameAddsTheExtension() {
-        let pdf = GoogleExport.Format(ext: "pdf", label: "PDF (.pdf)")
-        #expect(GoogleExport.fileName(title: "Report", format: pdf) == "Report.pdf")
+        let pdf = ExportFormat(ext: "pdf", label: "PDF (.pdf)")
+        #expect(pdf.fileName(title: "Report") == "Report.pdf")
     }
 
     @Test func renamedSwapsOnlyTrailingExtension() {
-        let docx = GoogleExport.Format(ext: "docx", label: "")
-        let pdf = GoogleExport.Format(ext: "pdf", label: "")
-        #expect(GoogleExport.renamed("Report.docx", from: docx, to: pdf) == "Report.pdf")
-        #expect(GoogleExport.renamed("My.docx notes", from: docx, to: pdf) == "My.docx notes.pdf")
-        #expect(GoogleExport.renamed("Report.DOCX", from: docx, to: pdf) == "Report.pdf")
+        let docx = ExportFormat(ext: "docx", label: "")
+        let pdf = ExportFormat(ext: "pdf", label: "")
+        #expect(ExportFormat.renamed("Report.docx", from: docx, to: pdf) == "Report.pdf")
+        #expect(ExportFormat.renamed("My.docx notes", from: docx, to: pdf) == "My.docx notes.pdf")
+        #expect(ExportFormat.renamed("Report.DOCX", from: docx, to: pdf) == "Report.pdf")
     }
 
     @Test func renamedKeepsANameAlreadyTypedWithTheNewExtension() {
-        let docx = GoogleExport.Format(ext: "docx", label: "")
-        let pdf = GoogleExport.Format(ext: "pdf", label: "")
-        #expect(GoogleExport.renamed("Report.pdf", from: docx, to: pdf) == "Report.pdf")
-        #expect(GoogleExport.renamed("Report.PDF", from: docx, to: pdf) == "Report.PDF")
-        #expect(GoogleExport.renamed("Report.pdf.docx", from: docx, to: pdf) == "Report.pdf.pdf")
+        let docx = ExportFormat(ext: "docx", label: "")
+        let pdf = ExportFormat(ext: "pdf", label: "")
+        #expect(ExportFormat.renamed("Report.pdf", from: docx, to: pdf) == "Report.pdf")
+        #expect(ExportFormat.renamed("Report.PDF", from: docx, to: pdf) == "Report.PDF")
+        #expect(ExportFormat.renamed("Report.pdf.docx", from: docx, to: pdf) == "Report.pdf.pdf")
     }
 }

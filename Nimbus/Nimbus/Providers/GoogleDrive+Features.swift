@@ -1,6 +1,6 @@
 import RcloneKit
 
-struct GoogleDrive: ProviderFeatures {
+extension GoogleDrive: ProviderFeatures {
     func serviceDocument(for file: FileItem, state: ServiceDocumentItemState) -> ServiceDocument? {
         ServiceDocument(googleFile: file, state: state)
     }

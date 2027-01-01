@@ -260,7 +260,7 @@ struct ServiceOpenKindTests {
         ("", .googleDrive),
     ] as [(String, ServiceOpenKind)])
     func mimeMapsToExpectedKind(mime: String, expected: ServiceOpenKind) {
-        #expect(ServiceOpenKind.driveKind(forMimeType: mime) == expected)
+        #expect(GoogleDrive().openKind(mimeType: mime, fileID: "1AbC") == expected)
     }
 
     @Test func actualIDValidation() {
@@ -276,12 +276,12 @@ struct ServiceOpenKindTests {
 
     @Test func eligibilityRequiresDriveAndValidID() {
         let docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        #expect(ServiceOpenKind.resolve(backendType: "drive", mimeType: docx, fileID: "ok_1-A") == .googleDocs)
-        #expect(ServiceOpenKind.resolve(backendType: "dropbox", mimeType: docx, fileID: "ok_1-A") == nil)
-        #expect(ServiceOpenKind.resolve(backendType: nil, mimeType: docx, fileID: "ok_1-A") == nil)
-        #expect(ServiceOpenKind.resolve(backendType: "combine", mimeType: docx, fileID: "ok_1-A") == nil)
-        #expect(ServiceOpenKind.resolve(backendType: "drive", mimeType: docx, fileID: nil) == nil)
-        #expect(ServiceOpenKind.resolve(backendType: "drive", mimeType: docx, fileID: "../bad") == nil)
+        #expect(CloudProviders.provider(forType: "drive").openKind(mimeType: docx, fileID: "ok_1-A") == .googleDocs)
+        #expect(CloudProviders.provider(forType: "dropbox").openKind(mimeType: docx, fileID: "ok_1-A") == nil)
+        #expect(CloudProviders.provider(forType: nil).openKind(mimeType: docx, fileID: "ok_1-A") == nil)
+        #expect(CloudProviders.provider(forType: "combine").openKind(mimeType: docx, fileID: "ok_1-A") == nil)
+        #expect(CloudProviders.provider(forType: "drive").openKind(mimeType: docx, fileID: nil) == nil)
+        #expect(CloudProviders.provider(forType: "drive").openKind(mimeType: docx, fileID: "../bad") == nil)
     }
 
     @Test func tagBytesAreDistinctAcrossNoKindAndAllKinds() {

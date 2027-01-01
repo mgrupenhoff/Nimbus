@@ -68,17 +68,17 @@ struct MemberLeaf: Equatable, Sendable {
     /// equal for two folders of the same config. Nil when `backendType` is
     /// nil or `"combine"`.
     let identity: String?
-    /// Hashes to ask rclone for here (`listFiles`' `hashTypes`): MD5 on Drive,
-    /// which returns it with every listing anyway. Elsewhere (SFTP, local)
+    /// Hashes to ask rclone for here (`listFiles`' `hashTypes`): only those the
+    /// provider returns with every listing anyway. Elsewhere (SFTP, local)
     /// hashing reads the files, so nothing is asked. A combine rclone resolves
-    /// itself hashes through its members: MD5 only when every member is Drive.
+    /// itself hashes through its members: MD5 only when every member asks for it.
     let hashTypes: [String]
 
-    /// `hashTypes` defaults to MD5 for Drive and none otherwise.
+    /// `hashTypes` defaults to the provider's.
     init(backendType: String?, identity: String?, hashTypes: [String]? = nil) {
         self.backendType = backendType
         self.identity = identity
-        self.hashTypes = hashTypes ?? (backendType == "drive" ? Self.md5 : [])
+        self.hashTypes = hashTypes ?? CloudProviders.provider(forType: backendType).hashTypes
     }
 
     /// Whether listings/stats/searches on this leaf ask rclone for MD5 hashes.
@@ -429,7 +429,7 @@ struct MemberRouter: Sendable {
     /// the first revisit without affecting sibling branches; `budget` bounds depth.
     private func combineLeaf(_ name: String, location: String, visited: Set<String>, budget: Int) -> MemberLeaf {
         guard budget > 0, let members = entries[name]?.memberTargets, !members.isEmpty else { return .combine }
-        let allDrive = members.values.allSatisfy { member in
+        let allAskForMD5 = members.values.allSatisfy { member in
             resolveTarget(
                 target: member,
                 rest: "",
@@ -442,7 +442,7 @@ struct MemberRouter: Sendable {
             )
                 .leaf.hashTypes == MemberLeaf.md5
         }
-        return allDrive ? MemberLeaf(backendType: "combine", identity: nil, hashTypes: MemberLeaf.md5) : .combine
+        return allAskForMD5 ? MemberLeaf(backendType: "combine", identity: nil, hashTypes: MemberLeaf.md5) : .combine
     }
 
     /// The domain's own root is its name, which needn't be a name rclone

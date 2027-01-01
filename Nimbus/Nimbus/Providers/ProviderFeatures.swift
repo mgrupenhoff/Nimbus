@@ -1,8 +1,8 @@
 import RcloneKit
 
-/// What a cloud provider adds to the app. General code asks the provider and
-/// never names one.
-protocol ProviderFeatures: Sendable {
+/// What a `CloudProvider` adds to the app only. A provider that adds nothing
+/// doesn't adopt it.
+protocol ProviderFeatures: CloudProvider {
     /// How the browser shows `file`, nil unless it is one of the provider's
     /// online documents.
     func serviceDocument(for file: FileItem, state: ServiceDocumentItemState) -> ServiceDocument?
@@ -15,9 +15,6 @@ protocol ProviderFeatures: Sendable {
 extension MemberLeaf {
     /// The features of the provider that holds this leaf, nil when it adds none.
     var features: (any ProviderFeatures)? {
-        switch backendType {
-        case "drive": GoogleDrive()
-        default: nil
-        }
+        CloudProviders.provider(forType: backendType) as? any ProviderFeatures
     }
 }

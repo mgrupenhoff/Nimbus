@@ -3,9 +3,8 @@ import Foundation
 import RcloneKit
 
 /// One classification and rename/move policy for cloud-native service
-/// documents, shared across the File Provider extension and the app. Scope:
-/// Drive (Google Docs/Sheets/Slides/Forms/...) and Dropbox Paper (Dropbox
-/// Paper can't be tested directly; behavior follows rclone's dropbox backend).
+/// documents, shared across the File Provider extension and the app. What
+/// counts as one is the provider's to say (`CloudProvider`).
 enum ServiceDocumentPolicy {
     /// Normalizes a MIME type: strips parameters from the first `;`, trims
     /// whitespace, and lowercases. Every consumer uses this one definition.
@@ -23,17 +22,10 @@ enum ServiceDocumentPolicy {
         normalizedMimeType(raw).hasPrefix("application/x-link-")
     }
 
-    /// True only for backends that can hold service documents, Drive and
-    /// Dropbox Paper (Dropbox Paper can't be tested directly; behavior follows
-    /// rclone's dropbox backend), or that have not yet resolved to a specific
-    /// leaf backend.
+    /// True only for backends that can hold service documents, or that have not
+    /// yet resolved to a specific leaf backend.
     static func canHoldServiceDocuments(backendType: String?) -> Bool {
-        switch backendType {
-        case "drive", "dropbox", nil, "combine":
-            true
-        default:
-            false
-        }
+        CloudProviders.provider(forType: backendType).holdsServiceDocuments
     }
 
     /// Whether `backendType` is a backend a service document can be deleted on:
@@ -44,21 +36,8 @@ enum ServiceDocumentPolicy {
         backendType != nil && backendType != "combine"
     }
 
-    /// The single rule deciding whether an item is a service document.
-    ///
-    /// - Folders are never service documents.
-    /// - On `"drive"`: `size < 0`, OR a link MIME type with no MD5 hash when
-    ///   MD5 was requested (`md5Requested`). Real uploaded `.webloc`/`.url`/
-    ///   `.desktop`/`.link.html` files carry `application/x-link-*` from Go's
-    ///   MIME table, so MD5 distinguishes them from Google-native link exports
-    ///   (which never have an `md5Checksum`). When `md5Requested` is `false`
-    ///   (e.g. a search hit from a mixed nested combine), missing hashes cannot
-    ///   tell the two apart so link-MIME files stay ordinary.
-    /// - On `"dropbox"` (Dropbox Paper, which can't be tested directly;
-    ///   behavior follows rclone's dropbox backend) and unresolved (`nil`,
-    ///   `"combine"`): `size < 0` only (conservative).
-    /// - Every other backend (`local`, `s3`, `google cloud storage`,
-    ///   `google photos`, `http`, `crypt`, ...): never.
+    /// The single rule deciding whether an item is a service document: never a
+    /// folder, else what the backend's provider says (`CloudProvider`).
     static func isServiceDocument(
         isDir: Bool,
         size: Int64,
@@ -67,20 +46,8 @@ enum ServiceDocumentPolicy {
         md5Requested: Bool,
         backendType: String?
     ) -> Bool {
-        guard !isDir else { return false }
-        switch backendType {
-        case "drive":
-            if size < 0 { return true }
-            guard md5Requested, isLinkMimeType(mimeType) else { return false }
-            let hasMD5 = hashes?.contains {
-                $0.key.caseInsensitiveCompare("md5") == .orderedSame && !$0.value.isEmpty
-            } ?? false
-            return !hasMD5
-        case "dropbox", nil, "combine":
-            return size < 0
-        default:
-            return false
-        }
+        !isDir && CloudProviders.provider(forType: backendType)
+            .isServiceDocument(size: size, mimeType: mimeType, hashes: hashes, md5Requested: md5Requested)
     }
 
     /// True iff both leaves resolved to the same canonical backend config
@@ -212,11 +179,7 @@ struct ServiceDocumentItemState: Equatable, Sendable {
         )
         self.isServiceDocument = isServiceDoc
         if isServiceDoc {
-            let kind = ServiceOpenKind.resolve(
-                backendType: backendType,
-                mimeType: mimeType,
-                fileID: fileID
-            )
+            let kind = CloudProviders.provider(forType: backendType).openKind(mimeType: mimeType, fileID: fileID)
             self.openKind = kind
             self.metadataSuffix = [Self.metadataTag, ServiceOpenKind.tagByte(for: kind)]
         } else {

@@ -1,9 +1,8 @@
 import Foundation
 
-/// Which Google web app opens a Drive service document. The File Provider
-/// extension sets it, as a `userInfo` value and a tag byte in
-/// `metadataVersion`, on documents whose backend is Drive and whose file ID
-/// is valid; other service documents (Dropbox Paper, say) get none.
+/// Which web app opens a service document, if its provider says so
+/// (`CloudProvider.openKind`). The File Provider extension sets it as a
+/// `userInfo` value and a tag byte in `metadataVersion`.
 enum ServiceOpenKind: String, CaseIterable, Equatable, Sendable {
     case googleDocs
     case googleSheets
@@ -14,7 +13,7 @@ enum ServiceOpenKind: String, CaseIterable, Equatable, Sendable {
     static let userInfoKey = "serviceKind"
 
     /// Tag byte used in `metadataVersion` when a service document has no open
-    /// kind (Dropbox Paper, unresolved backend, or missing/invalid `fileID`).
+    /// kind.
     static let noKindTagByte: UInt8 = 0
 
     /// Distinct byte per kind for `ServiceDocumentItemState.metadataSuffix`.
@@ -40,45 +39,6 @@ enum ServiceOpenKind: String, CaseIterable, Equatable, Sendable {
             .map(String.init) ?? ""
         guard !prefix.isEmpty, prefix.allSatisfy(isValidIDCharacter) else { return nil }
         return prefix
-    }
-
-    /// Resolves the open kind for a service document: set only when its
-    /// resolved backend is `"drive"` with a valid `actualID`.
-    static func resolve(
-        backendType: String?,
-        mimeType: String,
-        fileID: String?
-    ) -> ServiceOpenKind? {
-        guard backendType == "drive", actualID(from: fileID) != nil else {
-            return nil
-        }
-        return driveKind(forMimeType: mimeType)
-    }
-
-    /// Chooses the Google web app for a Drive service document from its MIME
-    /// type (`ServiceDocumentPolicy.normalizedMimeType`). Ambiguous exports
-    /// (including `text/plain`, which Slides also exports), Drawings, Forms,
-    /// Sites, link exports and unknown types fall back to `.googleDrive`.
-    static func driveKind(forMimeType mimeType: String) -> ServiceOpenKind {
-        switch ServiceDocumentPolicy.normalizedMimeType(mimeType) {
-        case "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-             "application/vnd.oasis.opendocument.text",
-             "application/rtf",
-             "text/rtf",
-             "text/markdown",
-             "application/epub+zip":
-            .googleDocs
-        case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-             "application/vnd.oasis.opendocument.spreadsheet",
-             "text/csv",
-             "text/tab-separated-values":
-            .googleSheets
-        case "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-             "application/vnd.oasis.opendocument.presentation":
-            .googleSlides
-        default:
-            .googleDrive
-        }
     }
 
     private static func isValidIDCharacter(_ character: Character) -> Bool {

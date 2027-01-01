@@ -1,13 +1,13 @@
 import AppKit
 
 /// The save panel of Export As…: the file name, where to save it, and a
-/// pop-up of the formats Google offers for the document.
+/// pop-up of the formats the service offers for the document.
 @MainActor
 enum ExportSavePanel {
     /// Asks for a format and a file on this Mac; nil when the user cancels.
     /// Shown as a sheet on `window` while it is on screen with no other sheet,
     /// else modally.
-    static func run(prepared: GoogleExporter.Prepared, window: NSWindow?) async -> (GoogleExport.Format, URL)? {
+    static func run(prepared: PreparedExport, window: NSWindow?) async -> (ExportFormat, URL)? {
         let title = prepared.title
         let panel = NSSavePanel()
         panel.message = String(
@@ -16,7 +16,7 @@ enum ExportSavePanel {
         panel.prompt = String(localized: "Export", comment: "Button of the panel that saves a Google document as a file. A verb.")
         panel.canCreateDirectories = true
         panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-        panel.nameFieldStringValue = GoogleExport.fileName(title: title, format: prepared.initial)
+        panel.nameFieldStringValue = prepared.initial.fileName(title: title)
 
         let picker = FormatPicker(formats: prepared.formats, initial: prepared.initial, panel: panel)
         panel.accessoryView = picker.view
@@ -37,11 +37,11 @@ enum ExportSavePanel {
     private final class FormatPicker: NSObject {
         let view: NSView
         private let popUp = NSPopUpButton(frame: .zero, pullsDown: false)
-        private let formats: [GoogleExport.Format]
+        private let formats: [ExportFormat]
         private weak var panel: NSSavePanel?
-        private(set) var selected: GoogleExport.Format
+        private(set) var selected: ExportFormat
 
-        init(formats: [GoogleExport.Format], initial: GoogleExport.Format, panel: NSSavePanel) {
+        init(formats: [ExportFormat], initial: ExportFormat, panel: NSSavePanel) {
             self.formats = formats
             self.panel = panel
             self.selected = initial
@@ -63,7 +63,7 @@ enum ExportSavePanel {
             let index = popUp.indexOfSelectedItem
             guard formats.indices.contains(index), let panel else { return }
             let next = formats[index]
-            panel.nameFieldStringValue = GoogleExport.renamed(panel.nameFieldStringValue, from: selected, to: next)
+            panel.nameFieldStringValue = ExportFormat.renamed(panel.nameFieldStringValue, from: selected, to: next)
             selected = next
         }
     }

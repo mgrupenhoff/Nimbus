@@ -39,24 +39,13 @@ enum GoogleExportError: LocalizedError, Equatable {
 /// (`export_formats=<ext>`), so both steps go through a router that routes the
 /// path to the Drive leaf with that single format.
 @MainActor
-final class GoogleExporter {
+final class GoogleExporter: DocumentExporter {
     /// Test seam: the rclone calls an export needs. `RcloneClient` makes the
     /// real ones.
     @MainActor
     protocol RcloneInterface: AnyObject {
         func itemWithMetadata(fs: String, remote: String) async throws -> FileItem?
         func startCopyFile(_ request: CopyFileRequest) async throws -> Int
-    }
-
-    /// What the save panel needs to know about a document.
-    struct Prepared: Equatable {
-        let formats: [GoogleExport.Format]
-        let initial: GoogleExport.Format
-        let title: String
-        /// The document's listed path.
-        let path: String
-        /// The document's Drive file ID, without a shortcut's second part.
-        let fileID: String
     }
 
     private let transferStore: TransferStore
@@ -72,7 +61,7 @@ final class GoogleExporter {
 
     /// Asks Google what `file` is. Its kind comes from Google's own content
     /// type, not from the listing, which shows only one export of it.
-    func prepare(file: FileItem, document: ServiceDocument) async throws -> Prepared {
+    func prepare(file: FileItem, document: ServiceDocument) async throws -> PreparedExport {
         let title = document.name
         let listing = document.suffix.isEmpty ? router : router.exporting(only: String(document.suffix.dropFirst()))
         guard let (source, _) = try await statLeaf(file.path, router: listing, title: title, actualID: document.target.actualID, clash: file.name) else {
@@ -84,7 +73,7 @@ final class GoogleExporter {
         else {
             throw GoogleExportError.notExportable(title: title)
         }
-        return Prepared(
+        return PreparedExport(
             formats: GoogleExport.formats(for: kind),
             initial: GoogleExport.initialFormat(for: kind, configured: router.configuredExportFormats(file.path)),
             title: title,
@@ -96,8 +85,8 @@ final class GoogleExporter {
     /// Starts the job that writes `prepared` as `format` at `destination` and
     /// returns its id.
     @discardableResult
-    func export(_ prepared: Prepared, as format: GoogleExport.Format, to destination: URL) async throws -> Int {
-        let fileName = GoogleExport.fileName(title: prepared.title, format: format)
+    func export(_ prepared: PreparedExport, as format: ExportFormat, to destination: URL) async throws -> Int {
+        let fileName = format.fileName(title: prepared.title)
         let folder = (prepared.path as NSString).deletingLastPathComponent
         let path = folder.isEmpty ? fileName : "\(folder)/\(fileName)"
         let exporting = router.exporting(only: format.ext)

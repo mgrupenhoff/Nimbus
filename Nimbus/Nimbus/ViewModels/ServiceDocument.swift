@@ -33,15 +33,11 @@ struct ServiceDocument: Equatable, Sendable {
 
     /// How `file`, as listed on the cloud `router` resolves, is shown: nil
     /// unless the leaf backend that holds it is a service whose documents the
-    /// browser shows. Each such service builds its own; Google Drive is the
-    /// only one so far.
+    /// browser shows (`ProviderFeatures`).
     static func resolve(_ file: FileItem, router: MemberRouter, md5Requested: Bool) -> ServiceDocument? {
-        let backendType = router.routing(file.path).leaf.backendType
-        let state = ServiceDocumentItemState(file: file, backendType: backendType, md5Requested: md5Requested)
-        switch backendType {
-        case "drive": return ServiceDocument(googleFile: file, state: state)
-        default: return nil
-        }
+        let leaf = router.routing(file.path).leaf
+        let state = ServiceDocumentItemState(file: file, backendType: leaf.backendType, md5Requested: md5Requested)
+        return leaf.features?.serviceDocument(for: file, state: state)
     }
 
     /// The file name that renaming the document to `typed` gives: the export

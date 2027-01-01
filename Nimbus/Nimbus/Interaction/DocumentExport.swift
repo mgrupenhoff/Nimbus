@@ -4,8 +4,8 @@ import Observation
 import RcloneKit
 
 /// Export As… in the browser and Finder: checks the document, asks where to
-/// save it and in which format, then starts the export as a transfer. Only
-/// Google documents offer it so far (`ServiceDocument.offersExport`).
+/// save it and in which format, then starts the export as a transfer. A
+/// document says whether it offers this (`ServiceDocument.offersExport`).
 @MainActor
 @Observable
 final class DocumentExport {
@@ -22,9 +22,10 @@ final class DocumentExport {
         transferStore: TransferStore, client: RcloneClient, window: NSWindow?
     ) async throws {
         guard !isRunning else { return }
+        guard let features = router.routing(file.path).leaf.features else { throw NSFileProviderError(.noSuchItem) }
         (isRunning, isPreparing) = (true, true)
         defer { (isRunning, isPreparing) = (false, false) }
-        let exporter = GoogleExporter(transferStore: transferStore, rclone: client, router: router)
+        let exporter = features.documentExporter(transferStore: transferStore, client: client, router: router)
         let prepared = try await exporter.prepare(file: file, document: document)
         isPreparing = false
         guard let (format, url) = await ExportSavePanel.run(prepared: prepared, window: window) else { return }
